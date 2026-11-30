@@ -80,10 +80,27 @@ class GalleryItem(Base):
 
     album = relationship("GalleryAlbum", back_populates="items")
 
-    def to_dict(self):
+    def to_dict(self, album_obj=None):
+        album = album_obj if album_obj is not None else self.__dict__.get("album")
+        album_title_ur = (getattr(album, "title_ur", None) or "").strip() if album else ""
+        album_title_en = (getattr(album, "title_en", None) or "").strip() if album else ""
+        album_title_ar = (getattr(album, "title_ar", None) or "").strip() if album else ""
+        if album_title_en.lower() == "album" and (album_title_ur or album_title_ar):
+            effective_en = album_title_ur or album_title_ar
+        else:
+            effective_en = album_title_en
+        primary_album_ur = album_title_ur or album_title_ar or effective_en
+
         return {
             "id": self.id,
             "album_id": self.album_id,
+            "album_title": {
+                "ur": primary_album_ur,
+                "en": effective_en or primary_album_ur,
+                "ar": album_title_ar or primary_album_ur,
+            } if album else None,
+            "album_title_ur": primary_album_ur,
+            "album_sort_order": getattr(album, "sort_order", 0) if album else 0,
             "image_url": self.image_url or "",
             "video_url": self.video_url or "",
             "item_type": self.item_type or "photo",

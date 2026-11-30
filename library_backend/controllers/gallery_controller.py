@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc, func, or_
 
 from auth import get_current_user
@@ -124,10 +124,17 @@ def get_public_gallery(
         GalleryAlbum.is_active.is_(True)
     ).order_by(GalleryAlbum.sort_order.asc(), GalleryAlbum.created_at.asc()).all()
     active_albums = [a.to_dict() for a in albums_db]
+    album_map = {a.id: a for a in albums_db}
 
-    query = db.query(GalleryItem).filter(
-        GalleryItem.deleted_at.is_(None),
-        GalleryItem.is_active.is_(True)
+    query = (
+        db.query(GalleryItem)
+        .join(GalleryAlbum, GalleryItem.album_id == GalleryAlbum.id)
+        .filter(
+            GalleryItem.deleted_at.is_(None),
+            GalleryItem.is_active.is_(True),
+            GalleryAlbum.deleted_at.is_(None),
+            GalleryAlbum.is_active.is_(True),
+        )
     )
 
     if home_only:
@@ -142,8 +149,14 @@ def get_public_gallery(
     if item_type and item_type != "all":
         query = query.filter(GalleryItem.item_type == item_type)
 
-    items_db = query.order_by(GalleryItem.sort_order.asc(), GalleryItem.created_at.desc()).all()
-    active_items = [i.to_dict() for i in items_db]
+    items_db = query.order_by(
+        GalleryAlbum.sort_order.asc(),
+        GalleryAlbum.created_at.asc(),
+        GalleryAlbum.id.asc(),
+        GalleryItem.sort_order.asc(),
+        GalleryItem.created_at.desc(),
+    ).all()
+    active_items = [i.to_dict(album_obj=album_map.get(i.album_id)) for i in items_db]
 
     # Collect all available years
     all_years = db.query(GalleryItem.year).filter(
@@ -166,21 +179,48 @@ def get_home_featured_gallery(
     db: Session = Depends(get_db)
 ):
     """
-    Returns only photos marked with show_on_home=True for display on the Homepage.
+    Returns only photos marked with show_on_home=True for display on the Homepage,
+    grouped and sorted by album order with album metadata included.
     """
     _ensure_default_album(db)
-    items_db = db.query(GalleryItem).filter(
-        GalleryItem.deleted_at.is_(None),
-        GalleryItem.is_active.is_(True),
-        GalleryItem.show_on_home.is_(True)
-    ).order_by(GalleryItem.sort_order.asc(), GalleryItem.created_at.desc()).limit(limit).all()
-
-    # Fallback: If no photos are explicitly pinned, automatically display the latest active gallery photos
-    if not items_db:
-        items_db = db.query(GalleryItem).filter(
+    base_query = (
+        db.query(GalleryItem)
+        .options(joinedload(GalleryItem.album))
+        .join(GalleryAlbum, GalleryItem.album_id == GalleryAlbum.id)
+        .filter(
             GalleryItem.deleted_at.is_(None),
-            GalleryItem.is_active.is_(True)
-        ).order_by(GalleryItem.sort_order.asc(), GalleryItem.created_at.desc()).limit(limit).all()
+            GalleryItem.is_active.is_(True),
+            GalleryAlbum.deleted_at.is_(None),
+            GalleryAlbum.is_active.is_(True),
+        )
+    )
+
+    items_db = (
+        base_query.filter(GalleryItem.show_on_home.is_(True))
+        .order_by(
+            GalleryAlbum.sort_order.asc(),
+            GalleryAlbum.created_at.asc(),
+            GalleryAlbum.id.asc(),
+            GalleryItem.sort_order.asc(),
+            GalleryItem.created_at.desc(),
+        )
+        .limit(limit)
+        .all()
+    )
+
+    # Fallback: If no photos are explicitly pinned, automatically display active gallery photos sorted by album
+    if not items_db:
+        items_db = (
+            base_query.order_by(
+                GalleryAlbum.sort_order.asc(),
+                GalleryAlbum.created_at.asc(),
+                GalleryAlbum.id.asc(),
+                GalleryItem.sort_order.asc(),
+                GalleryItem.created_at.desc(),
+            )
+            .limit(limit)
+            .all()
+        )
 
     return {
         "items": [i.to_dict() for i in items_db],

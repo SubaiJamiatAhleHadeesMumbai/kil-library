@@ -105,8 +105,40 @@ const resolveSafeText = (value, fallback = "") => {
   return fallback;
 };
 
+const resolveAlbumTitle = (item, albumMap) => {
+  const album = item?.album_id ? albumMap.get(item.album_id) : null;
+  const candidates = [
+    album?.title_ur,
+    album?.title?.ur,
+    item?.album_title_ur,
+    typeof item?.album_title === "object" ? item.album_title?.ur : item?.album_title,
+    album?.title_ar,
+    album?.title?.ar,
+    typeof item?.album_title === "object" ? item.album_title?.ar : null,
+    album?.title_en,
+    album?.title?.en,
+    typeof item?.album_title === "object" ? item.album_title?.en : null,
+  ];
+  for (const val of candidates) {
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed && trimmed.toLowerCase() !== "album") {
+        return trimmed;
+      }
+    }
+  }
+  return "عمومی تصاویر";
+};
+
+const extractYearFromText = (text) => {
+  if (!text || typeof text !== "string") return "";
+  const match = text.match(/\b(19\d{2}|20\d{2})\b/);
+  return match ? match[1] : "";
+};
+
 const LibraryHero = () => {
   const [galleryItems, setGalleryItems] = useState([]);
+  const [galleryAlbums, setGalleryAlbums] = useState([]);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState(null);
   const [isPaused, setIsPaused] = useState(false);
@@ -115,17 +147,13 @@ const LibraryHero = () => {
   useEffect(() => {
     let mounted = true;
     Promise.allSettled([
-      galleryService.getHomeFeaturedGallery(30),
-      galleryService.getPublicGallery({ limit: 30 }),
-    ]).then(([homeRes, pubRes]) => {
+      galleryService.getPublicGallery(),
+      galleryService.getHomeFeaturedGallery(24),
+    ]).then(([pubRes, homeRes]) => {
       if (!mounted) return;
-      const homeItems =
-        homeRes.status === "fulfilled"
-          ? Array.isArray(homeRes.value?.items)
-            ? homeRes.value.items
-            : Array.isArray(homeRes.value)
-            ? homeRes.value
-            : []
+      const albumsList =
+        pubRes.status === "fulfilled" && Array.isArray(pubRes.value?.albums)
+          ? pubRes.value.albums
           : [];
       const pubItems =
         pubRes.status === "fulfilled"
@@ -135,16 +163,35 @@ const LibraryHero = () => {
             ? pubRes.value
             : []
           : [];
+      const homeItems =
+        homeRes.status === "fulfilled"
+          ? Array.isArray(homeRes.value?.items)
+            ? homeRes.value.items
+            : Array.isArray(homeRes.value)
+            ? homeRes.value
+            : []
+          : [];
 
-      const merged = [...homeItems, ...pubItems].filter(
+      const albumOrderMap = new Map();
+      albumsList.forEach((alb, idx) => {
+        if (alb?.id) {
+          albumOrderMap.set(alb.id, {
+            orderIndex: idx,
+            sortOrder: Number.isFinite(Number(alb.sort_order)) ? Number(alb.sort_order) : idx,
+          });
+        }
+      });
+
+      const merged = [...pubItems, ...homeItems].filter(
         (it) =>
           it &&
           it.image_url &&
           it.item_type !== "moon" &&
-          it.item_type !== "jumah"
+          it.item_type !== "jumah" &&
+          it.item_type !== "calendar"
       );
 
-      // Deduplicate by image_url
+      // Deduplicate by image_url (preferring entries with richer metadata)
       const seen = new Set();
       const unique = [];
       for (const item of merged) {
@@ -155,6 +202,32 @@ const LibraryHero = () => {
         }
       }
 
+      // Strictly group and sort pictures by Album order, then item order within each album
+      unique.sort((a, b) => {
+        const aMeta = albumOrderMap.get(a.album_id);
+        const bMeta = albumOrderMap.get(b.album_id);
+        const aAlbumSort = aMeta ? aMeta.sortOrder : Number(a.album_sort_order ?? 9999);
+        const bAlbumSort = bMeta ? bMeta.sortOrder : Number(b.album_sort_order ?? 9999);
+        if (aAlbumSort !== bAlbumSort) return aAlbumSort - bAlbumSort;
+
+        const aAlbumIdx = aMeta ? aMeta.orderIndex : 9999;
+        const bAlbumIdx = bMeta ? bMeta.orderIndex : 9999;
+        if (aAlbumIdx !== bAlbumIdx) return aAlbumIdx - bAlbumIdx;
+
+        const aAlbumId = String(a.album_id || "");
+        const bAlbumId = String(b.album_id || "");
+        if (aAlbumId !== bAlbumId) return aAlbumId.localeCompare(bAlbumId);
+
+        const aItemSort = Number(a.sort_order ?? 0);
+        const bItemSort = Number(b.sort_order ?? 0);
+        if (aItemSort !== bItemSort) return aItemSort - bItemSort;
+
+        const aTime = a.created_at ? Date.parse(a.created_at) || 0 : 0;
+        const bTime = b.created_at ? Date.parse(b.created_at) || 0 : 0;
+        return bTime - aTime;
+      });
+
+      setGalleryAlbums(albumsList);
       if (unique.length > 0) {
         setGalleryItems(unique);
       }
@@ -165,40 +238,51 @@ const LibraryHero = () => {
     };
   }, []);
 
+  const albumMap = useMemo(() => {
+    const map = new Map();
+    for (const alb of galleryAlbums) {
+      if (alb?.id) map.set(alb.id, alb);
+    }
+    return map;
+  }, [galleryAlbums]);
+
   const slides = useMemo(() => {
     if (galleryItems && galleryItems.length > 0) {
       return galleryItems.map((item, index) => {
+        const albumTitle = resolveAlbumTitle(item, albumMap);
+        const albumObj = item?.album_id ? albumMap.get(item.album_id) : null;
         const rawTitle = resolveSafeText(
           item.title,
-          "مرکز اہل حدیث کوکن کی تصویری جھلکیاں"
+          albumTitle || "مرکز اہل حدیث کوکن کی تصویری جھلکیاں"
         );
         const rawDesc = resolveSafeText(
           item.caption,
-          "مسجد اہل حدیث، بیت السلام کمپلیکس کھیڈ میں منعقدہ عظیم الشان علمی کانفرنس"
+          resolveSafeText(albumObj?.description, "مرکز اہل حدیث کوکن کی تصویری جھلکیاں")
         );
-        const badge = resolveSafeText(item.album_title, "ماہانہ اجتماعات");
+        const titleYear = extractYearFromText(albumTitle);
         const subtitle = resolveSafeText(
-          item.year || item.event_date,
+          item.event_date || titleYear || item.year || albumObj?.year,
           "بیت السلام کھیڈ"
         );
 
         return {
           id: `gallery-${item.id || index}`,
+          albumId: item.album_id || "",
           image: resolveImageUrl(item.image_url),
           fallback_image:
             DEFAULT_SLIDES[index % DEFAULT_SLIDES.length].fallback_image,
-          badge,
+          badge: albumTitle,
           subtitle,
           title: cleanMediaTitle(
             rawTitle,
-            "مرکز اہل حدیث کوکن کی تصویری جھلکیاں"
+            albumTitle || "مرکز اہل حدیث کوکن کی تصویری جھلکیاں"
           ),
           description: rawDesc,
         };
       });
     }
     return DEFAULT_SLIDES;
-  }, [galleryItems]);
+  }, [galleryItems, albumMap]);
 
   const currentSlide = slides[activeSlideIndex % slides.length] || slides[0];
 
@@ -329,7 +413,10 @@ const LibraryHero = () => {
             </div>
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent p-4 flex flex-col justify-end text-white">
               <span className="inline-block w-fit text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#165B43] text-white mb-1">
-                📸 {currentSlide.badge} • مرکز الدعوۃ الاسلامیہ والخیریہ
+                📸 {currentSlide.badge}
+                {currentSlide.badge && !currentSlide.badge.includes("مرکز")
+                  ? " • مرکز الدعوۃ الاسلامیہ والخیریہ"
+                  : ""}
               </span>
               <h3
                 className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-2"
