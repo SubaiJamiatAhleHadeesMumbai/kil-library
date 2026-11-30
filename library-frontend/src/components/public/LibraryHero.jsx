@@ -26,16 +26,20 @@ const cleanMediaTitle = (
   fallback = "مرکز اہل حدیث کوکن کی تصویری جھلکیاں"
 ) => {
   if (!title || typeof title !== "string") return fallback;
-  const lower = title.toLowerCase();
+  const trimmed = title.trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
   if (
     lower.includes("whatsapp image") ||
     lower.includes("img_") ||
     lower.includes("dsc_") ||
-    lower.includes("screenshot")
+    lower.includes("screenshot") ||
+    /^[\d\s_\-().]+$/.test(trimmed) ||
+    /^(img|vid|pxl|wa|fb_img|photo)[\s_\-\d().]*$/i.test(trimmed)
   ) {
     return fallback;
   }
-  return title.trim() || fallback;
+  return trimmed;
 };
 
 const DEFAULT_SLIDES = [
@@ -383,7 +387,7 @@ const LibraryHero = () => {
     setActiveSlideIndex((prev) => (prev - 1 + slides.length) % slides.length);
   };
 
-  // Compute the 4 visible scrolling cards starting from activeSlideIndex
+  // Compute the 4 visible scrolling cards starting from activeSlideIndex (used on mobile)
   const visibleStripSlides = useMemo(() => {
     const count = Math.min(4, slides.length);
     const list = [];
@@ -392,6 +396,40 @@ const LibraryHero = () => {
       list.push({ slide: slides[idx], index: idx });
     }
     return list;
+  }, [slides, activeSlideIndex]);
+
+  // Compute symmetrical desktop side cards (2 right + 2 left around the center spotlight)
+  const { rightSideSlides, leftSideSlides } = useMemo(() => {
+    const len = slides.length;
+    if (len <= 1) return { rightSideSlides: [], leftSideSlides: [] };
+
+    const curIdx = activeSlideIndex % len;
+    const neighbors = [];
+    const seen = new Set([curIdx]);
+    const offsets = len >= 5 ? [1, 2, -1, -2] : [1, 2, 3, 4];
+
+    for (const off of offsets) {
+      const idx = (curIdx + off + len) % len;
+      if (!seen.has(idx)) {
+        seen.add(idx);
+        neighbors.push({ slide: slides[idx], index: idx });
+      }
+      if (neighbors.length === 4) break;
+    }
+
+    if (neighbors.length === 1) {
+      return { rightSideSlides: neighbors, leftSideSlides: [] };
+    }
+    if (neighbors.length === 2) {
+      return { rightSideSlides: [neighbors[0]], leftSideSlides: [neighbors[1]] };
+    }
+    if (neighbors.length === 3) {
+      return { rightSideSlides: neighbors.slice(0, 2), leftSideSlides: neighbors.slice(2, 3) };
+    }
+    return {
+      rightSideSlides: neighbors.slice(0, 2),
+      leftSideSlides: neighbors.slice(2, 4),
+    };
   }, [slides, activeSlideIndex]);
 
   const activeLightboxSlide =
@@ -492,96 +530,270 @@ const LibraryHero = () => {
         )}
 
         {/* Continuous Scrolling Gallery Body */}
-        <div className="p-3.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch bg-gradient-to-b from-white to-[#F3F8F5]/40">
-          {/* Main Active Preview (5 Cols on Desktop) - Click opens Lightbox */}
-          <div
-            onClick={() => setLightboxIndex(activeSlideIndex)}
-            className="lg:col-span-5 relative rounded-xl overflow-hidden min-h-[210px] sm:min-h-[235px] flex items-end border-2 border-[#C5A059] shadow-md cursor-pointer group bg-[#0F3D2E]"
-          >
-            <img
-              src={currentSlide.image}
-              alt={currentSlide.title}
-              className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = currentSlide.fallback_image;
-              }}
-            />
-            <div className="absolute top-3 left-3 z-10 bg-[#0F3D2E]/90 text-white border border-[#C5A059] text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1 shadow-xs">
-              <ArrowsPointingOutIcon className="w-3 h-3 text-[#C5A059]" />
-              <span>
-                کلک کریں: بڑی تصویر دیکھیں ({activeSlideIndex + 1}/
-                {slides.length})
-              </span>
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent p-4 flex flex-col justify-end text-white">
-              <span className="inline-block w-fit text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#165B43] text-white mb-1">
-                📸 {currentSlide.badge}
-                {currentSlide.badge && !currentSlide.badge.includes("مرکز")
-                  ? " • مرکز الدعوۃ الاسلامیہ والخیریہ"
-                  : ""}
-              </span>
-              <h3
-                className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-2"
-                style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
-              >
-                {currentSlide.title}
-              </h3>
-            </div>
-          </div>
+        <div className="p-3.5 sm:p-4 bg-gradient-to-b from-white to-[#F3F8F5]/40">
+          {/* ================= DESKTOP / LAPTOP LAYOUT 1: SYMMETRICAL 3 + 6 + 3 CENTER SPOTLIGHT ================= */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-4 items-stretch lg:h-[370px] xl:h-[410px]">
+            {/* RIGHT COLUMN (3 Cols in RTL): 2 Stacked Side Cards */}
+            {rightSideSlides.length > 0 && (
+              <div className="lg:col-span-3 flex flex-col gap-3 min-h-0 h-full">
+                {rightSideSlides.map(({ slide, index }) => (
+                  <div
+                    key={`desk-r-${slide.id}-${index}`}
+                    onClick={() => setActiveSlideIndex(index)}
+                    className="flex-1 min-h-0 rounded-xl overflow-hidden bg-white border border-[#C8DDD2] hover:border-[#165B43] hover:shadow-md transition-all duration-200 flex flex-col cursor-pointer group shadow-2xs"
+                  >
+                    <div className="relative flex-1 min-h-0 w-full bg-[#EAF3EE] overflow-hidden">
+                      <img
+                        src={slide.image}
+                        alt={slide.title}
+                        className="absolute inset-0 w-full h-full object-cover object-center block transition-transform duration-500 group-hover:scale-105"
+                        style={{ width: "100%", height: "100%" }}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = slide.fallback_image;
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveSlideIndex(index);
+                          setLightboxIndex(index);
+                        }}
+                        className="absolute top-1.5 left-1.5 bg-black/75 hover:bg-[#165B43] text-white text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 transition cursor-pointer"
+                        style={{ minHeight: 0 }}
+                        title="بڑی تصویر دیکھیں"
+                      >
+                        🔍 دیکھیں
+                      </button>
+                      <span className="absolute bottom-1.5 right-1.5 bg-white/95 text-[#0F3D2E] border border-[#C5A059] text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono">
+                        {index + 1}/{slides.length}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 bg-white border-t border-[#DCECE4] text-center shrink-0">
+                      <div
+                        className="text-[11px] font-extrabold text-[#0F3D2E] truncate"
+                        style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                        title={slide.badge || slide.title}
+                      >
+                        {slide.badge || slide.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {slide.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
-          {/* Auto-Scrolling Strip of Gallery Images (7 Cols on Desktop, 2x2 or Horizontal Scroll on Mobile) */}
-          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3 items-stretch">
-            {visibleStripSlides.map(({ slide, index }, i) => {
-              const isFirst = i === 0;
-              return (
-                <div
-                  key={`${slide.id}-${index}`}
-                  onClick={() => {
-                    setActiveSlideIndex(index);
-                    setLightboxIndex(index);
+            {/* CENTER SPOTLIGHT (6 Cols when both sides exist — Zero text overlapping the image!) */}
+            <div
+              onClick={() => setLightboxIndex(activeSlideIndex % slides.length)}
+              className={`${
+                rightSideSlides.length > 0 && leftSideSlides.length > 0
+                  ? "lg:col-span-6"
+                  : rightSideSlides.length > 0 || leftSideSlides.length > 0
+                  ? "lg:col-span-9"
+                  : "lg:col-span-12"
+              } min-h-0 h-full rounded-2xl overflow-hidden border-2 border-[#C5A059] bg-white shadow-md cursor-pointer group flex flex-col`}
+            >
+              {/* Full Clear Image Stage (No text or overlay hiding photo content) */}
+              <div className="relative flex-1 min-h-0 w-full bg-gradient-to-b from-[#0F3D2E] to-[#09241B] overflow-hidden">
+                <img
+                  src={currentSlide.image}
+                  alt={currentSlide.title}
+                  className="absolute inset-0 w-full h-full object-contain object-center block transition-transform duration-500 group-hover:scale-[1.02]"
+                  style={{ width: "100%", height: "100%" }}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = currentSlide.fallback_image;
                   }}
-                  className={`rounded-xl overflow-hidden bg-white shadow-xs flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md group ${
-                    isFirst
-                      ? "border-2 border-[#165B43]"
-                      : "border border-[#C8DDD2]"
-                  }`}
-                >
-                  <div className="relative h-32 sm:h-36 bg-slate-100 overflow-hidden">
-                    <img
-                      src={slide.image}
-                      alt={slide.title}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = slide.fallback_image;
-                      }}
-                    />
-                    <span className="absolute top-1.5 left-1.5 bg-black/75 text-white text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1">
-                      🔍 دیکھیں
-                    </span>
-                    <span className="absolute bottom-1.5 right-1.5 bg-white/90 text-[#0F3D2E] border border-[#C5A059] text-[9px] font-bold px-1.5 py-0.5 rounded">
-                      {index + 1}/{slides.length}
-                    </span>
+                />
+              </div>
+
+              {/* Clean Caption & Controls Footer BELOW the photo */}
+              <div className="px-4 py-2.5 bg-[#F3F8F5] border-t border-[#C5A059]/45 flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0 flex-1">
+                  <div
+                    className="text-xs sm:text-sm font-extrabold text-[#0F3D2E] truncate"
+                    style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                    title={currentSlide.badge}
+                  >
+                    📸 {currentSlide.badge}
                   </div>
                   <div
-                    className={`p-2 text-center ${
-                      isFirst ? "bg-[#F3F8F5]" : "bg-white"
-                    }`}
+                    className="text-[11px] font-semibold text-[#165B43] truncate mt-0.5"
+                    style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                    title={currentSlide.title}
                   >
-                    <div
-                      className="text-[11px] font-extrabold text-[#0F3D2E] truncate"
-                      style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
-                    >
-                      {slide.badge || slide.title}
-                    </div>
-                    <div className="text-[9.5px] text-slate-500 truncate mt-0.5">
-                      {slide.subtitle || slide.title}
-                    </div>
+                    {currentSlide.title && currentSlide.title !== currentSlide.badge
+                      ? currentSlide.title
+                      : currentSlide.subtitle}
                   </div>
                 </div>
-              );
-            })}
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold font-mono bg-white text-[#0F3D2E] border border-[#C5A059] px-2.5 py-1 rounded-full">
+                    {(activeSlideIndex % slides.length) + 1}/{slides.length}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#165B43] text-white px-3 py-1 rounded-full shadow-2xs group-hover:bg-[#0F3D2E] transition">
+                    <ArrowsPointingOutIcon className="w-3.5 h-3.5 text-[#DFC286]" />
+                    <span>بڑی تصویر</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* LEFT COLUMN (3 Cols in RTL): 2 Stacked Side Cards */}
+            {leftSideSlides.length > 0 && (
+              <div className="lg:col-span-3 flex flex-col gap-3 min-h-0 h-full">
+                {leftSideSlides.map(({ slide, index }) => (
+                  <div
+                    key={`desk-l-${slide.id}-${index}`}
+                    onClick={() => setActiveSlideIndex(index)}
+                    className="flex-1 min-h-0 rounded-xl overflow-hidden bg-white border border-[#C8DDD2] hover:border-[#165B43] hover:shadow-md transition-all duration-200 flex flex-col cursor-pointer group shadow-2xs"
+                  >
+                    <div className="relative flex-1 min-h-0 w-full bg-[#EAF3EE] overflow-hidden">
+                      <img
+                        src={slide.image}
+                        alt={slide.title}
+                        className="absolute inset-0 w-full h-full object-cover object-center block transition-transform duration-500 group-hover:scale-105"
+                        style={{ width: "100%", height: "100%" }}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = slide.fallback_image;
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveSlideIndex(index);
+                          setLightboxIndex(index);
+                        }}
+                        className="absolute top-1.5 left-1.5 bg-black/75 hover:bg-[#165B43] text-white text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 transition cursor-pointer"
+                        style={{ minHeight: 0 }}
+                        title="بڑی تصویر دیکھیں"
+                      >
+                        🔍 دیکھیں
+                      </button>
+                      <span className="absolute bottom-1.5 right-1.5 bg-white/95 text-[#0F3D2E] border border-[#C5A059] text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono">
+                        {index + 1}/{slides.length}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 bg-white border-t border-[#DCECE4] text-center shrink-0">
+                      <div
+                        className="text-[11px] font-extrabold text-[#0F3D2E] truncate"
+                        style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                        title={slide.badge || slide.title}
+                      >
+                        {slide.badge || slide.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {slide.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* ================= MOBILE & TABLET LAYOUT (< 1024px — Preserved as requested) ================= */}
+          <div className="lg:hidden grid grid-cols-1 gap-4 items-stretch">
+            {/* Main Active Preview - Click opens Lightbox */}
+            <div
+              onClick={() => setLightboxIndex(activeSlideIndex % slides.length)}
+              className="relative rounded-xl overflow-hidden min-h-[210px] sm:min-h-[235px] flex items-end border-2 border-[#C5A059] shadow-md cursor-pointer group bg-[#0F3D2E]"
+            >
+              <img
+                src={currentSlide.image}
+                alt={currentSlide.title}
+                className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                style={{ width: "100%", height: "100%" }}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = currentSlide.fallback_image;
+                }}
+              />
+              <div className="absolute top-3 left-3 z-10 bg-[#0F3D2E]/90 text-white border border-[#C5A059] text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1 shadow-xs">
+                <ArrowsPointingOutIcon className="w-3 h-3 text-[#C5A059]" />
+                <span>
+                  کلک کریں: بڑی تصویر دیکھیں ({(activeSlideIndex % slides.length) + 1}/
+                  {slides.length})
+                </span>
+              </div>
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent p-4 flex flex-col justify-end text-white">
+                <span className="inline-block w-fit text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#165B43] text-white mb-1">
+                  📸 {currentSlide.badge}
+                  {currentSlide.badge && !currentSlide.badge.includes("مرکز")
+                    ? " • مرکز الدعوۃ الاسلامیہ والخیریہ"
+                    : ""}
+                </span>
+                <h3
+                  className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-2"
+                  style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                >
+                  {currentSlide.title}
+                </h3>
+              </div>
+            </div>
+
+            {/* 2x2 Mobile Gallery Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-stretch">
+              {visibleStripSlides.map(({ slide, index }, i) => {
+                const isFirst = i === 0;
+                return (
+                  <div
+                    key={`${slide.id}-${index}`}
+                    onClick={() => {
+                      setActiveSlideIndex(index);
+                      setLightboxIndex(index);
+                    }}
+                    className={`rounded-xl overflow-hidden bg-white shadow-xs flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md group ${
+                      isFirst
+                        ? "border-2 border-[#165B43]"
+                        : "border border-[#C8DDD2]"
+                    }`}
+                  >
+                    <div className="relative h-32 sm:h-36 bg-slate-100 overflow-hidden">
+                      <img
+                        src={slide.image}
+                        alt={slide.title}
+                        className="absolute inset-0 w-full h-full object-cover block transition-transform duration-500 group-hover:scale-105"
+                        style={{ width: "100%", height: "100%" }}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = slide.fallback_image;
+                        }}
+                      />
+                      <span className="absolute top-1.5 left-1.5 bg-black/75 text-white text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1">
+                        🔍 دیکھیں
+                      </span>
+                      <span className="absolute bottom-1.5 right-1.5 bg-white/90 text-[#0F3D2E] border border-[#C5A059] text-[9px] font-bold px-1.5 py-0.5 rounded">
+                        {index + 1}/{slides.length}
+                      </span>
+                    </div>
+                    <div
+                      className={`p-2 text-center ${
+                        isFirst ? "bg-[#F3F8F5]" : "bg-white"
+                      }`}
+                    >
+                      <div
+                        className="text-[11px] font-extrabold text-[#0F3D2E] truncate"
+                        style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                      >
+                        {slide.badge || slide.title}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 truncate mt-0.5">
+                        {slide.subtitle || slide.title}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
