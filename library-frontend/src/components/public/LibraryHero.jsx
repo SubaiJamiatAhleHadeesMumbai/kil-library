@@ -136,9 +136,12 @@ const extractYearFromText = (text) => {
   return match ? match[1] : "";
 };
 
+const isGeneralAlbumId = (id) => String(id || "").trim().toLowerCase() === "general";
+
 const LibraryHero = () => {
   const [galleryItems, setGalleryItems] = useState([]);
   const [galleryAlbums, setGalleryAlbums] = useState([]);
+  const [selectedAlbumId, setSelectedAlbumId] = useState("all");
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState(null);
   const [isPaused, setIsPaused] = useState(false);
@@ -151,10 +154,22 @@ const LibraryHero = () => {
       galleryService.getHomeFeaturedGallery(24),
     ]).then(([pubRes, homeRes]) => {
       if (!mounted) return;
-      const albumsList =
+      const rawAlbums =
         pubRes.status === "fulfilled" && Array.isArray(pubRes.value?.albums)
           ? pubRes.value.albums
           : [];
+
+      // Keep named albums first (by sort_order), default "general" (عمومی تصاویر) last
+      const albumsList = [...rawAlbums].sort((a, b) => {
+        const aGen = isGeneralAlbumId(a?.id) ? 1 : 0;
+        const bGen = isGeneralAlbumId(b?.id) ? 1 : 0;
+        if (aGen !== bGen) return aGen - bGen;
+        const aSort = Number.isFinite(Number(a?.sort_order)) ? Number(a.sort_order) : 9999;
+        const bSort = Number.isFinite(Number(b?.sort_order)) ? Number(b.sort_order) : 9999;
+        if (aSort !== bSort) return aSort - bSort;
+        return String(a?.id || "").localeCompare(String(b?.id || ""));
+      });
+
       const pubItems =
         pubRes.status === "fulfilled"
           ? Array.isArray(pubRes.value?.items)
@@ -202,8 +217,12 @@ const LibraryHero = () => {
         }
       }
 
-      // Strictly group and sort pictures by Album order, then item order within each album
+      // Strictly group and sort pictures by Album order (named albums first, general last)
       unique.sort((a, b) => {
+        const aGen = isGeneralAlbumId(a.album_id) ? 1 : 0;
+        const bGen = isGeneralAlbumId(b.album_id) ? 1 : 0;
+        if (aGen !== bGen) return aGen - bGen;
+
         const aMeta = albumOrderMap.get(a.album_id);
         const bMeta = albumOrderMap.get(b.album_id);
         const aAlbumSort = aMeta ? aMeta.sortOrder : Number(a.album_sort_order ?? 9999);
@@ -246,9 +265,49 @@ const LibraryHero = () => {
     return map;
   }, [galleryAlbums]);
 
+  // Albums that actually have displayable photos (for the quick album selector strip)
+  const albumPills = useMemo(() => {
+    if (!galleryItems.length) return [];
+    const counts = new Map();
+    for (const item of galleryItems) {
+      if (item.album_id) {
+        counts.set(item.album_id, (counts.get(item.album_id) || 0) + 1);
+      }
+    }
+    const list = [];
+    const included = new Set();
+    for (const alb of galleryAlbums) {
+      const cnt = counts.get(alb.id) || 0;
+      if (cnt > 0) {
+        included.add(alb.id);
+        list.push({
+          id: alb.id,
+          label: resolveAlbumTitle({ album_id: alb.id }, albumMap),
+          count: cnt,
+        });
+      }
+    }
+    for (const [aid, cnt] of counts.entries()) {
+      if (!included.has(aid) && cnt > 0) {
+        const sample = galleryItems.find((it) => it.album_id === aid);
+        list.push({
+          id: aid,
+          label: resolveAlbumTitle(sample, albumMap),
+          count: cnt,
+        });
+      }
+    }
+    return list;
+  }, [galleryAlbums, galleryItems, albumMap]);
+
+  const filteredGalleryItems = useMemo(() => {
+    if (selectedAlbumId === "all") return galleryItems;
+    return galleryItems.filter((item) => item.album_id === selectedAlbumId);
+  }, [galleryItems, selectedAlbumId]);
+
   const slides = useMemo(() => {
-    if (galleryItems && galleryItems.length > 0) {
-      return galleryItems.map((item, index) => {
+    if (filteredGalleryItems && filteredGalleryItems.length > 0) {
+      return filteredGalleryItems.map((item, index) => {
         const albumTitle = resolveAlbumTitle(item, albumMap);
         const albumObj = item?.album_id ? albumMap.get(item.album_id) : null;
         const rawTitle = resolveSafeText(
@@ -282,7 +341,12 @@ const LibraryHero = () => {
       });
     }
     return DEFAULT_SLIDES;
-  }, [galleryItems, albumMap]);
+  }, [filteredGalleryItems, albumMap]);
+
+  useEffect(() => {
+    setActiveSlideIndex(0);
+    setLightboxIndex(null);
+  }, [selectedAlbumId]);
 
   const currentSlide = slides[activeSlideIndex % slides.length] || slides[0];
 
@@ -387,6 +451,45 @@ const LibraryHero = () => {
             </button>
           </div>
         </div>
+
+        {/* Album Selector Strip (Named Albums First, General Album Last) */}
+        {albumPills.length > 0 && (
+          <div className="bg-[#F3F8F5]/75 border-b border-[#DCECE4] px-3.5 sm:px-5 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setSelectedAlbumId("all")}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer border ${
+                selectedAlbumId === "all"
+                  ? "bg-[#165B43] text-white border-[#165B43] shadow-2xs"
+                  : "bg-white text-[#0F3D2E] border-[#DCECE4] hover:bg-[#165B43] hover:text-white hover:border-[#165B43]"
+              }`}
+              style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+            >
+              <span>تمام البمز</span>
+              <span className="text-[10px] opacity-85 font-mono">({galleryItems.length})</span>
+            </button>
+
+            {albumPills.map((alb) => {
+              const isSelected = selectedAlbumId === alb.id;
+              return (
+                <button
+                  key={alb.id}
+                  type="button"
+                  onClick={() => setSelectedAlbumId(alb.id)}
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                    isSelected
+                      ? "bg-[#165B43] text-white border-[#165B43] shadow-2xs"
+                      : "bg-white text-[#0F3D2E] border-[#DCECE4] hover:bg-[#165B43] hover:text-white hover:border-[#165B43]"
+                  }`}
+                  style={{ fontFamily: "'Noto Naskh Arabic', sans-serif" }}
+                >
+                  <span>{alb.label}</span>
+                  <span className="text-[10px] opacity-80 font-mono">({alb.count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Continuous Scrolling Gallery Body */}
         <div className="p-3.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch bg-gradient-to-b from-white to-[#F3F8F5]/40">

@@ -6,7 +6,7 @@ from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Query
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc, func, or_
+from sqlalchemy import case, desc, func, or_
 
 from auth import get_current_user
 from database import get_db
@@ -119,10 +119,16 @@ def get_public_gallery(
     """
     _ensure_default_album(db)
 
+    general_last_order = case((GalleryAlbum.id == "general", 1), else_=0)
+
     albums_db = db.query(GalleryAlbum).filter(
         GalleryAlbum.deleted_at.is_(None),
         GalleryAlbum.is_active.is_(True)
-    ).order_by(GalleryAlbum.sort_order.asc(), GalleryAlbum.created_at.asc()).all()
+    ).order_by(
+        general_last_order.asc(),
+        GalleryAlbum.sort_order.asc(),
+        GalleryAlbum.created_at.asc(),
+    ).all()
     active_albums = [a.to_dict() for a in albums_db]
     album_map = {a.id: a for a in albums_db}
 
@@ -150,6 +156,7 @@ def get_public_gallery(
         query = query.filter(GalleryItem.item_type == item_type)
 
     items_db = query.order_by(
+        general_last_order.asc(),
         GalleryAlbum.sort_order.asc(),
         GalleryAlbum.created_at.asc(),
         GalleryAlbum.id.asc(),
@@ -180,9 +187,10 @@ def get_home_featured_gallery(
 ):
     """
     Returns only photos marked with show_on_home=True for display on the Homepage,
-    grouped and sorted by album order with album metadata included.
+    grouped and sorted by album order (named albums first, general album last).
     """
     _ensure_default_album(db)
+    general_last_order = case((GalleryAlbum.id == "general", 1), else_=0)
     base_query = (
         db.query(GalleryItem)
         .options(joinedload(GalleryItem.album))
@@ -198,6 +206,7 @@ def get_home_featured_gallery(
     items_db = (
         base_query.filter(GalleryItem.show_on_home.is_(True))
         .order_by(
+            general_last_order.asc(),
             GalleryAlbum.sort_order.asc(),
             GalleryAlbum.created_at.asc(),
             GalleryAlbum.id.asc(),
@@ -212,6 +221,7 @@ def get_home_featured_gallery(
     if not items_db:
         items_db = (
             base_query.order_by(
+                general_last_order.asc(),
                 GalleryAlbum.sort_order.asc(),
                 GalleryAlbum.created_at.asc(),
                 GalleryAlbum.id.asc(),
