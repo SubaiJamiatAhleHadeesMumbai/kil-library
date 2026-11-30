@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   MagnifyingGlassIcon,
   XMarkIcon,
@@ -70,6 +70,9 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
   });
 
   const inputRef = useRef(null);
+  const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const navigate = useNavigate();
 
   // Dynamic placeholder rotation
@@ -95,18 +98,67 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
     { id: 'activities', label: t('search_activities'), icon: CalendarDaysIcon },
   ];
 
-  // Focus on open
+  // Sync native top-layer <dialog> open/close state and focus input
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
     if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 60);
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 60);
+      return () => window.clearTimeout(focusTimer);
+    } else if (dialog.open) {
+      dialog.close();
     }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
   }, [isOpen]);
+
+  // Native close sync (ESC, Android back gesture, closedby="any") + Safari light-dismiss fallback
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleNativeClose = () => {
+      dialog.returnValue = '';
+      onCloseRef.current?.();
+    };
+    dialog.addEventListener('close', handleNativeClose);
+
+    let cleanupOutsideClick = null;
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutside = (e) => {
+        const r = dialog.getBoundingClientRect();
+        return (
+          e.clientX < r.left ||
+          e.clientX > r.right ||
+          e.clientY < r.top ||
+          e.clientY > r.bottom
+        );
+      };
+      let pressedOutside = false;
+      const onPointerDown = (e) => {
+        pressedOutside = isOutside(e);
+      };
+      const onPointerUp = (e) => {
+        if (pressedOutside && isOutside(e)) {
+          dialog.close();
+        }
+        pressedOutside = false;
+      };
+      dialog.addEventListener('pointerdown', onPointerDown);
+      dialog.addEventListener('pointerup', onPointerUp);
+      cleanupOutsideClick = () => {
+        dialog.removeEventListener('pointerdown', onPointerDown);
+        dialog.removeEventListener('pointerup', onPointerUp);
+      };
+    }
+
+    return () => {
+      dialog.removeEventListener('close', handleNativeClose);
+      cleanupOutsideClick?.();
+    };
+  }, []);
 
   // Debounced Search
   useEffect(() => {
@@ -158,8 +210,6 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
     localStorage.removeItem('kil_recent_searches');
   };
 
-  if (!isOpen) return null;
-
   const visibleCategories = activeTab === 'all' 
     ? ['books', 'fatawa', 'education', 'social_work', 'activities']
     : [activeTab];
@@ -176,22 +226,22 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
   };
 
   return (
-    <AnimatePresence>
-      <div 
-        className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-md flex items-start justify-center p-4 sm:p-6 pt-12 sm:pt-16"
-        onClick={onClose}
-      >
+    <dialog
+      ref={dialogRef}
+      aria-label={t('search_btn') || 'تلاش'}
+      {...{ closedby: 'any' }}
+      dir={isRTL ? 'rtl' : 'ltr'}
+      className="kil-search-dialog"
+    >
+      {isOpen && (
         <motion.div
           initial={{ opacity: 0, scale: 0.96, y: -10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.96, y: -10 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
-          dir={isRTL ? 'rtl' : 'ltr'}
-          className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[82vh]"
-          onClick={(e) => e.stopPropagation()}
+          className="relative w-full bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[82dvh]"
         >
           {/* Top Search Header */}
-          <div className="relative flex items-center px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/70">
+          <div className="relative flex items-center px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
             <MagnifyingGlassIcon className={`w-6 h-6 text-[#002147] flex-shrink-0 ${isRTL ? 'ml-3' : 'mr-3'}`} />
             
             <input
@@ -220,9 +270,11 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
                 ESC
               </kbd>
               <button
+                type="button"
                 onClick={onClose}
                 className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200/80 rounded-full transition-colors cursor-pointer"
                 title={t('close')}
+                aria-label={t('close')}
               >
                 <XMarkIcon className="w-6 h-6 stroke-2" />
               </button>
@@ -231,7 +283,7 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
 
           {/* Filter Category Tabs (if query typed) */}
           {query.trim() && (
-            <div className="flex items-center gap-1.5 px-4 sm:px-6 py-2.5 bg-slate-100/60 border-b border-slate-100 overflow-x-auto scrollbar-none">
+            <div className="flex items-center gap-1.5 px-4 sm:px-6 py-2.5 bg-slate-100/60 border-b border-slate-100 overflow-x-auto overscroll-x-contain scrollbar-none shrink-0">
               {tabs.map((tab) => {
                 const count = tab.id === 'all' 
                   ? totalCount 
@@ -240,6 +292,7 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
                 return (
                   <button
                     key={tab.id}
+                    type="button"
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                       activeTab === tab.id
@@ -262,7 +315,10 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
           )}
 
           {/* Search Body Content */}
-          <div className="overflow-y-auto p-4 sm:p-6 space-y-6 flex-1 min-h-[220px]">
+          <div
+            className="overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6 flex-1 min-h-0"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+          >
             
             {loading ? (
               <div className="py-12 flex flex-col items-center justify-center space-y-3">
@@ -399,9 +455,10 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Modal Footer */}
-          <div className="p-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 px-6">
+          <div className="p-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 px-6 shrink-0">
             <span className="font-semibold">{t('markaz_title')}</span>
             <button
+              type="button"
               onClick={onClose}
               className="px-4 py-1.5 rounded-xl bg-[#002147] hover:bg-blue-900 text-white font-bold text-xs transition-colors cursor-pointer"
             >
@@ -410,8 +467,8 @@ const UniversalSearchModal = ({ isOpen, onClose }) => {
           </div>
 
         </motion.div>
-      </div>
-    </AnimatePresence>
+      )}
+    </dialog>
   );
 };
 
