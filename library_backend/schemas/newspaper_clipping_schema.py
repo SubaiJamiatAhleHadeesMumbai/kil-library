@@ -53,6 +53,11 @@ class NewspaperClippingResponse(NewspaperClippingBase):
 
     model_config = ConfigDict(from_attributes=True)
 
+class FieldSuggestionItem(BaseModel):
+    name: str
+    count: int
+
+
 class NewspaperClippingListResponse(BaseModel):
     items: List[NewspaperClippingResponse]
     total: int
@@ -63,3 +68,5 @@ class NewspaperClippingListResponse(BaseModel):
     active_count: Optional[int] = None
     inactive_count: Optional[int] = None
     newspapers_count: Optional[int] = None
+    newspaper_suggestions: Optional[List[FieldSuggestionItem]] = None
+    category_suggestions: Optional[List[FieldSuggestionItem]] = None

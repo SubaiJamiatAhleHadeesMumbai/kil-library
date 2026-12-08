@@ -163,6 +163,31 @@ def get_clipping_by_id(
     return clipping
 
 
+def _get_distinct_field_counts(db: Session, column):
+    """Return distinct non-empty values for a string column ordered by usage count desc."""
+    rows = (
+        db.query(
+            column,
+            func.count(newspaper_clipping_model.NewspaperClipping.id).label("cnt")
+        )
+        .filter(column.isnot(None), func.trim(column) != "")
+        .group_by(column)
+        .order_by(desc("cnt"), asc(column))
+        .all()
+    )
+    merged = {}
+    for raw_val, cnt in rows:
+        cleaned = str(raw_val).strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in merged:
+            merged[key]["count"] += int(cnt or 0)
+        else:
+            merged[key] = {"name": cleaned, "count": int(cnt or 0)}
+    return sorted(merged.values(), key=lambda item: (-item["count"], item["name"].lower()))
+
+
 # ==========================================
 # 🔒 ADMIN ENDPOINTS (Full Control & Management)
 # ==========================================
@@ -189,15 +214,13 @@ def get_admin_clippings(
         or 0
     )
     inactive_count = max(0, total_all - active_count)
-    newspapers_count = (
-        db.query(func.count(func.distinct(newspaper_clipping_model.NewspaperClipping.newspaper_name)))
-        .filter(
-            newspaper_clipping_model.NewspaperClipping.newspaper_name.isnot(None),
-            newspaper_clipping_model.NewspaperClipping.newspaper_name != "",
-        )
-        .scalar()
-        or 0
+    newspaper_suggestions = _get_distinct_field_counts(
+        db, newspaper_clipping_model.NewspaperClipping.newspaper_name
     )
+    category_suggestions = _get_distinct_field_counts(
+        db, newspaper_clipping_model.NewspaperClipping.category
+    )
+    newspapers_count = len(newspaper_suggestions)
 
     query = db.query(newspaper_clipping_model.NewspaperClipping)
 
@@ -241,6 +264,8 @@ def get_admin_clippings(
         "active_count": active_count,
         "inactive_count": inactive_count,
         "newspapers_count": newspapers_count,
+        "newspaper_suggestions": newspaper_suggestions,
+        "category_suggestions": category_suggestions,
     }
 
 
